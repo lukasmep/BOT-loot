@@ -27,22 +27,68 @@ class OverlayService : Service() {
     private var hudView: View? = null
     private var webView: WebView? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var passoAtual: Int = 0
 
     private val loopBot = object : Runnable {
         override fun run() {
-            if (BotConfig.botAtivo) {
-                if (BotConfig.curaAtiva) {
-                    Log.d("AetherBot", "Cura ativa -> limite HP: ${BotConfig.hpPorcentagem}%")
-                }
-                if (BotConfig.loteAtivo) {
-                    Log.d("AetherBot", "Coleta ativa -> raridades: ${BotConfig.raridadesSelecionadas}")
-                }
-                if (BotConfig.autoHuntAtivo) {
-                    Log.d("AetherBot", "Auto Hunt ativo -> mapa: ${BotConfig.mapaSelecionado}")
-                }
+            if (!BotConfig.botAtivo) {
+                passoAtual = 0
+                mainHandler.postDelayed(this, 400L)
+                return
             }
-            val intervalo = BotConfig.delayMs.coerceIn(100, 5000).toLong()
-            mainHandler.postDelayed(this, intervalo)
+
+            if (TouchAccessibilityService.instance == null) {
+                Log.w("AetherBot", "TouchAccessibilityService inativo. Ative em Configurações -> Acessibilidade.")
+            }
+
+            if (BotConfig.curaAtiva) {
+                Log.d("AetherBot", "Cura ativa -> limite HP: ${BotConfig.hpPorcentagem}%")
+            }
+            if (BotConfig.loteAtivo) {
+                Log.d("AetherBot", "Coleta ativa -> raridades: ${BotConfig.raridadesSelecionadas}")
+            }
+
+            var proximoDelay = BotConfig.delayMs.coerceIn(250, 5000).toLong()
+
+            if (BotConfig.autoHuntAtivo) {
+                when (passoAtual) {
+                    0 -> {
+                        // Passo 1: clica no botao CACAR (ajuste X e Y conforme sua tela)
+                        val ok = TouchAccessibilityService.clicar(540f, 1950f)
+                        Log.d("AetherBot", "Passo 0 (CACAR) -> enviado=$ok")
+                        passoAtual = 1
+                        proximoDelay = 900L
+                    }
+                    1 -> {
+                        // Passo 2: clica no mapa escolhido (ex.: Esgotos de Karthul)
+                        val (mx, my) = coordenadaDoMapa(BotConfig.mapaSelecionado)
+                        val ok = TouchAccessibilityService.clicar(mx, my)
+                        Log.d("AetherBot", "Passo 1 (Mapa=${BotConfig.mapaSelecionado}) -> ($mx, $my) enviado=$ok")
+                        passoAtual = 2
+                        proximoDelay = 900L
+                    }
+                    else -> {
+                        // Passo 3: clica no botao de confirmar / iniciar cacada
+                        val ok = TouchAccessibilityService.clicar(540f, 1500f)
+                        Log.d("AetherBot", "Passo 2 (Iniciar cacada) -> enviado=$ok")
+                        passoAtual = 0
+                        proximoDelay = 3000L
+                    }
+                }
+            } else {
+                passoAtual = 0
+            }
+
+            mainHandler.postDelayed(this, proximoDelay)
+        }
+    }
+
+    private fun coordenadaDoMapa(mapa: String): Pair<Float, Float> {
+        return when (mapa) {
+            "Esgotos de Karthul" -> Pair(540f, 1100f)
+            "Ruinas Antigas" -> Pair(540f, 1250f)
+            "Caverna Sombria" -> Pair(540f, 1400f)
+            else -> Pair(540f, 1100f)
         }
     }
 
@@ -71,6 +117,11 @@ class OverlayService : Service() {
                         mainHandler.post { stopSelf() }
                     },
                     onStatusMudou = { ativo ->
+                        mainHandler.post {
+                            if (!ativo) {
+                                passoAtual = 0
+                            }
+                        }
                         Log.d("AetherBot", "Estado do bot alterado para: $ativo")
                     }
                 ),
@@ -158,6 +209,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        passoAtual = 0
         mainHandler.removeCallbacks(loopBot)
         hudView?.let {
             try {
